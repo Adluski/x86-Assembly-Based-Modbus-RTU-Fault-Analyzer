@@ -774,7 +774,7 @@ FP_ADD:
         CMP DI, 256                     ; buffer full: count but do not store
         JAE FP_COUNT
         MOV AL, ev_byte
-        MOV frame_buf[DI], AL                ; DI fills the frame buffer
+        MOV frame_buf[DI], AL           ; DI fills the frame buffer
 FP_COUNT:
         INC frame_len
 FP_NOTHING:

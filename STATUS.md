@@ -1,9 +1,146 @@
 # STATUS
 
-Work in progress (unattended session, 2026-12-09).
+Last updated 2026-12-09, at the end of an unattended session. Nothing has been
+pushed to GitHub; the remote `origin` is set up but not used.
+
+## Summary
+
+- **All 8 tests (T1–T8) pass in emu2.** `tools/run_tests.sh` assembles
+  `src/modbus.asm` with JWasm (`.8086`, warning level 3, 0 warnings), runs it
+  in emu2 with keys `A` then `Q`, and compares the whole screen output, byte
+  for byte, with `tools/reference.py`. They are identical.
+- **The CRC16 self-test passes.** `01 03 00 00 00 0A` gives CRC bytes C5 CD.
+  INIT runs this check every time the program starts and prints PASS or FAIL.
+- **Random differential test: 0 mismatches.** `tools/fuzz_compare.py` ran
+  2000 rounds of 8 random traces (16,000 traces) through the asm in emu2 and
+  through the Python model. The traces cover every classification, bad gaps,
+  direction changes inside frames, frames over 256 bytes, and gaps of 0,
+  175/176, 1745/1746 and 65535.
+- **The checks catch real bugs.** I made 4 deliberate one-line bugs in the asm
+  (gap limit 6→5, exception flag never set, late limit off by one, 7→8 gap
+  limit). The fuzz run caught every one, and run_tests.sh failed on a broken
+  CRC polynomial.
+- **Menu checked in emu2:** single tests (`3`, `4`, `7`), an invalid key
+  (`x` just shows the menu again), and `Q`.
+- **Not tested at all:** EMU8086 itself (I have no Windows GUI here), real
+  MASM, real TASM. See "Things that may differ in EMU8086" below.
 
 ## Toolchain (built outside the repo, in ~/tools)
-- JWasm v2.22 built from github.com/Baron-von-Riedesel/JWasm (`make -f GccUnix.mak`).
-- emu2 built from github.com/dmsc/emu2 (`make`).
-- Assemble: `jwasm -mz -Fo=modbus.exe src/modbus.asm` (JWasm writes a DOS MZ .EXE directly, no linker).
-- Run: `printf 'AQ' | emu2 modbus.exe` - piped keys reach INT 21h AH=01h, so no "skip menu" constant was needed.
+
+- JWasm v2.22, built from github.com/Baron-von-Riedesel/JWasm with
+  `make -f GccUnix.mak`.
+- emu2, built from github.com/dmsc/emu2 with `make`.
+- Assemble: `jwasm -mz -Fo=modbus.exe src/modbus.asm`. JWasm writes a DOS MZ
+  .EXE directly, so no linker is needed.
+- Run: `printf 'AQ' | emu2 modbus.exe`. Piped keys reach INT 21h AH=01h, so
+  the "skip the menu" assemble-time constant was never needed and does not
+  exist.
+- I checked that `.8086` is enforced: adding `PUSHA` or `SHL AX,3` makes
+  JWasm report "Instruction or register not accepted in current CPU mode".
+
+## Decisions not spelled out in the prompt
+
+1. **When a request's line is printed.** A valid request's fate (OK or
+   timeout) is not known when its frame closes. Rule 8 says one
+   classification per frame, so a valid master frame is held as *pending*.
+   Its line is printed only when its fate is decided: when the next frame
+   closes, or at the end of the trace. It is printed just before that next
+   frame's line, so the lines stay in frame-number order.
+2. **Rule 6, read literally.** A pending request is a timeout only if the
+   next frame is a master frame or the trace ends. *Any* slave frame resolves
+   it as OK (the slave answered something), even a reply with a CRC error, a
+   timing error, the wrong address or a timeout. This keeps T2, T3 and T6 at
+   one fault each. It follows that a timing-error *master* frame also times
+   out a pending request.
+3. **A late slave reply (> 1745 ticks).** The reply frame is classed
+   "timeout" (rule 5), and the request it answers is printed as OK (see 2).
+4. **Which frames can be pending.** Only master frames classed OK. A master
+   frame that is malformed or has a CRC error is printed at once and never
+   becomes pending.
+5. **Direction of a frame.** It comes from the frame's first byte. If the
+   direction changes inside a frame (gap 0–3), the change is ignored. The
+   response time is the gap before that first byte.
+6. **Bad-gap edge cases.**
+   - A 4–6 gap while the frame is empty (only possible at the start of a
+     trace) has nothing to discard, so the byte simply starts a frame.
+   - A 4–6 gap while already ignoring keeps ignoring.
+   - The 7+ gap that ends ignore mode starts a new frame *with that byte*.
+   - The end of the trace while ignoring closes nothing.
+7. **The ignored bytes** after a bad gap are not counted as a frame.
+8. **Frame numbers** count every reported frame, including timing-error
+   frames. They restart at 1 for each test.
+9. **Counters, totals and parser state** are reset at the start of each test
+   by inline code in MAIN, so INIT still runs only once. "Run all" prints
+   totals after each test; there are no grand totals across all 8.
+10. **Malformed frames.**
+    - A master frame whose function code has bit 7 set is malformed.
+    - An exception reply is accepted only for functions 03 and 06 (83h,
+      86h); any other code with bit 7 set, such as 81h, is malformed.
+    - Expected lengths depend on direction (03 request 8, 03 reply
+      5 + byte count).
+    - Frames longer than 256 bytes are malformed. Bytes past 256 are counted
+      but not stored, and the CRC is skipped for any malformed-length frame,
+      so it never reads past the buffer.
+11. **The CRC is checked even for frames later found malformed by
+    DECODE_FUNC.** It is skipped only when CHECK_LENGTH fails. Because
+    malformed has the higher priority, this does not change any output.
+12. **The CRC check is done in MAIN, not in CRC16.** CRC16 only computes the
+    CRC over (length − 2) bytes. MAIN then compares AX with the word at the
+    frame's last two bytes; because the low byte is sent first, a single
+    word compare works.
+13. **UPDATE_COUNT both counts and prints** the frame's one-line result.
+    This keeps the printing in one place, since it is used for the current
+    frame and for a resolved pending request (from MATCH_REPLY and from the
+    final timeout check). PRINT_REPORT prints only the totals.
+14. **Test data.**
+    - T1 also has a 06 write pair, so the 06 path of DECODE_FUNC is tested.
+    - T4 has three cases: a request with no reply (next frame is a request),
+      a reply after 1800 ticks (rule 5 timeout), and a request still pending
+      at the end of the trace.
+    - T3: the master repeats the request after the bad gap and gets a normal
+      reply.
+15. **Gaps inside a frame** are 0 ticks in the test data. First-byte gaps
+    are 20 ticks for requests and 30 ticks for normal replies.
+16. **Lookups use plain scanning.** The traces are stored back to back, and
+    test N is found by skipping N−1 end records. Text lists (class names,
+    total labels, test titles) are `$`-terminated strings back to back,
+    picked by PRINT_NTH. This avoids tables of `DW OFFSET label`, which some
+    assemblers handle differently.
+17. **Three small helpers** besides the 11 procedures: PRINT_STR, PRINT_NUM
+    and PRINT_NTH. They have short comments, not the full header.
+18. **Comment headers.** A few of the 11 procedure headers (FRAME_PARSER,
+    MATCH_REPLY) are longer than 5 lines, because the rules they implement
+    need the space.
+19. **Register use.** All procedures save the registers they change, except
+    their documented outputs (and the flags).
+20. **Line endings.** The .asm file is written with CRLF line endings in the
+    working tree (checked with `file`). `.gitattributes` keeps them CRLF.
+
+## Things that may differ in EMU8086 (untested there)
+
+- **`.8086` directive.** I am not certain EMU8086 accepts it. If EMU8086
+  reports an error on that line, delete or comment out the `.8086` line;
+  nothing else depends on it.
+- **"Run all" output (~126 lines)** will scroll past the 25-line emulator
+  screen. For a demo, use single tests 1–8.
+- **Memory operand syntax.** `MOV AL, frame_buf+1`, `MOV frame_buf[DI], AL`
+  and `CMP AX, [DI-2]` are standard MASM syntax and I believe EMU8086 accepts
+  them, but this has not been run in EMU8086.
+- **Key echo.** INT 21h AH=01h echoes the key. EMU8086 should behave the
+  same way.
+- **Timing ticks** are only numbers in the trace. Nothing depends on real
+  time or on the emulator's speed.
+- **MASM 6 scoped labels.** Every jump stays inside its own PROC, so labels
+  local to a procedure (MASM 6's default) are fine.
+
+## Open issues / ideas
+
+- Run it once in EMU8086 and with MASM/TASM in the lab, and record the
+  result here.
+- The synopsis lists "based indexed (MOV AL, [BX+SI])" among its addressing
+  modes; the program does not use that mode. It does use immediate, register,
+  direct, register indirect (`[SI]`, `[DI]`), register relative
+  (`[SI+1]`, `[DI-2]`), indexed (`frame_buf[DI]`) and stack (PUSH/POP).
+- The synopsis lists 9 procedures and 7 tests; the prompt's 11 procedures
+  and 8 tests were followed (CHECK_TIMING, CLASSIFY_ERROR and T8 are
+  additions).

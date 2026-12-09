@@ -742,7 +742,7 @@ READ_EVENT ENDP
 ; Changes: AL (only)
 ;============================================================================
 FRAME_PARSER PROC
-        PUSH BX
+        PUSH DI
         PUSH DX
         MOV DX, ev_gap
         CMP p_mode, 1                   ; ignoring bytes after a bad gap?
@@ -770,18 +770,18 @@ FP_START:
         MOV frame_dir, AL
         MOV first_gap, DX               ; and the gap before it
 FP_ADD:
-        MOV BX, frame_len
-        CMP BX, 256                     ; buffer full: count but do not store
+        MOV DI, frame_len
+        CMP DI, 256                     ; buffer full: count but do not store
         JAE FP_COUNT
         MOV AL, ev_byte
-        MOV frame_buf[BX], AL
+        MOV frame_buf[DI], AL                ; DI fills the frame buffer
 FP_COUNT:
         INC frame_len
 FP_NOTHING:
         MOV AL, 0
 FP_RET:
         POP DX
-        POP BX
+        POP DI
         RET
 FRAME_PARSER ENDP
 

@@ -235,7 +235,7 @@ def asm_block():
             first = False
             rows.append("%s DB %d, %03Xh" % (pre, d, b))
             rows.append("%s DW %d" % (" " * 11, gap))
-        rows.append("%s DB 0FFh, 0" % (" " * 11))
+        rows.append("%s DB 0FFh, 0" % (label.ljust(11) if first else " " * 11))
         rows.append("%s DW 0" % (" " * 11))
     rows.append("; ---- end of generated block ----")
     return "\r\n".join(rows) + "\r\n"

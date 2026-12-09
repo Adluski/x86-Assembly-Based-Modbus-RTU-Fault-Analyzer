@@ -28,6 +28,9 @@ the printing.
 
 ## How to run in EMU8086
 
+**Not yet run in EMU8086.** It has only been assembled with JWasm and run in
+the emu2 DOS emulator; see STATUS.md. These are the expected steps:
+
 1. Open `src/modbus.asm` in EMU8086.
 2. Click **Emulate**, then **Run**. Because of `.MODEL SMALL`, EMU8086 builds
    it as an .EXE.

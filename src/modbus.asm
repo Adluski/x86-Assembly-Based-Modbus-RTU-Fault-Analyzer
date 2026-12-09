@@ -1,4 +1,4 @@
-;=============================================================================
+;============================================================================
 ; MODBUS.ASM - Modbus RTU Communication Fault Analyzer (8086 assembly)
 ; ADLD & CO Lab, Experiential Learning project, RVCE
 ;
@@ -12,7 +12,7 @@
 ;
 ; Serial line assumed: 9600 baud, 8E1 = 11 bits per character.
 ; 1 tick = half a character time = about 0.573 ms.
-;=============================================================================
+;============================================================================
 .8086
 .MODEL SMALL
 .STACK 200h
@@ -700,12 +700,11 @@ INIT_SHOW:
 INIT ENDP
 
 ;============================================================================
-; READ_EVENT - reads the next trace record at trace_ptr and moves trace_ptr
-;              on by 4 bytes. Stores the record in ev_dir, ev_byte, ev_gap.
+; READ_EVENT - reads the next 4-byte trace record and moves trace_ptr on.
 ; Input : trace_ptr
-; Output: CF = 1 if this is the end-of-trace record (0FFh), else CF = 0 and
-;         AL = direction, AH = data byte, DX = gap in ticks
-; Changes: AX, DX (only)
+; Output: CF = 1 at the end record (0FFh); else CF = 0, AL = direction,
+;         AH = data byte, DX = gap (also saved in ev_dir, ev_byte, ev_gap)
+; Changes: AX, DX
 ;============================================================================
 READ_EVENT PROC
         PUSH SI
@@ -730,20 +729,19 @@ RE_RET:
 READ_EVENT ENDP
 
 ;============================================================================
-; FRAME_PARSER - state machine that uses the gap before the byte.
-;   gap 0-3 : byte belongs to the current frame
-;   gap 4-6 : bad gap; current frame is closed as a timing error and the
-;             following bytes are ignored until a gap of 7 or more
-;   gap 7+  : current frame is closed; this byte starts a new frame
-; Input : ev_dir, ev_byte, ev_gap, parser state
-; Output: AL = 0 byte used (or ignored), no frame closed
-;         AL = 1 a frame closed; this byte is NOT used yet (call again)
-;         AL = 2 a frame closed by a bad gap; this byte is ignored
-; Changes: AL (only)
+; FRAME_PARSER - decides from the gap where frames start and end.
+; Input : ev_dir, ev_byte, ev_gap and the parser state
+; Output: AL = 0 byte used/ignored, 1 frame closed (byte not used yet,
+;         call again), 2 frame closed by a bad gap (byte ignored)
+; Changes: AL
 ;============================================================================
 FRAME_PARSER PROC
         PUSH DI
         PUSH DX
+        ; gap 0-3 : same frame
+        ; gap 4-6 : bad gap - close the frame as a timing error, then ignore
+        ;           bytes until a gap of 7 or more
+        ; gap 7+  : close the frame; this byte starts the next one
         MOV DX, ev_gap
         CMP p_mode, 1                   ; ignoring bytes after a bad gap?
         JNE FP_NORMAL
@@ -831,17 +829,17 @@ CT_RET:
 CHECK_TIMING ENDP
 
 ;============================================================================
-; CRC16 - Modbus CRC-16. Start 0FFFFh; for each byte XOR it into the low
-;   byte, then 8 times: shift right 1, if the bit shifted out (CF) was 1,
-;   XOR with 0A001h. BL counts the 8 bits.
+; CRC16 - computes the Modbus CRC-16 (start FFFFh, polynomial A001h).
 ; Input : SI = offset of the data, CX = number of bytes (1 or more)
 ; Output: AX = CRC (AL is sent first, then AH)
-; Changes: AX (only)
+; Changes: AX
 ;============================================================================
 CRC16 PROC
         PUSH BX
         PUSH CX
         PUSH SI
+        ; for each byte: XOR it into the low byte, then 8 times shift right
+        ; and, if the bit shifted out (CF) was 1, XOR with A001h
         MOV AX, 0FFFFh                  ; CRC starts at FFFFh
 CRC_BYTE:
         XOR AL, [SI]                    ; mix the next byte into the low byte
@@ -862,17 +860,17 @@ CRC_NOXOR:
 CRC16 ENDP
 
 ;============================================================================
-; DECODE_FUNC - reads the function code (2nd byte) and checks the length.
-;   03 request: 8 bytes      03 reply: 5 + byte count (3rd byte)
-;   06 request and reply: 8  exception reply (83h / 86h): 5
-;   Any other function, or a wrong length, makes the frame malformed.
+; DECODE_FUNC - decodes the function code and checks the expected length.
 ; Input : frame_buf, frame_len, frame_dir, f_malformed
-; Output: f_malformed set to 1 if bad, f_exception = 1 for an exception reply
+; Output: f_malformed = 1 if unsupported or wrong length,
+;         f_exception = 1 for an exception reply (83h / 86h)
 ; Changes: nothing else
 ;============================================================================
 DECODE_FUNC PROC
         PUSH AX
         PUSH BX
+        ; expected length: 03 request 8, 03 reply 5 + byte count,
+        ; 06 request and reply 8, exception reply 5. Others: malformed.
         MOV f_exception, 0
         CMP f_malformed, 0              ; too short: nothing to decode
         JNE DF_RET
@@ -913,20 +911,20 @@ DF_RET:
 DECODE_FUNC ENDP
 
 ;============================================================================
-; MATCH_REPLY - pairs replies with the pending request.
-;   Master frame: if a request is still pending it got no reply, so that
-;     request is reported now as a timeout.
-;   Slave frame : the pending request got an answer and is reported as OK.
-;     The reply must have the same slave address and function (bit 7
-;     masked off), else it is unmatched. No pending request = unmatched.
+; MATCH_REPLY - pairs a reply with the pending request and prints that
+;               request's line once its fate is known.
 ; Input : frame_dir, frame_buf, pend_flag, pend_no, pend_addr, pend_func
 ; Output: f_unmatched (0 or 1), pend_flag = 0
-; Changes: nothing else (prints the resolved request's line)
+; Changes: nothing else
 ;============================================================================
 MATCH_REPLY PROC
         PUSH AX
         PUSH BX
         PUSH CX
+        ; master frame: a request still pending got no reply -> timeout
+        ; slave frame : the pending request was answered -> OK; the reply
+        ;   must have the same address and function (bit 7 masked off),
+        ;   else it is unmatched. No pending request = unmatched.
         MOV f_unmatched, 0
         CMP frame_dir, 0
         JNE MR_SLAVE
@@ -964,15 +962,14 @@ MR_RET:
 MATCH_REPLY ENDP
 
 ;============================================================================
-; CLASSIFY_ERROR - gives the frame exactly one classification, highest
-;   priority first: timing error, malformed, CRC error, timeout, exception,
-;   unmatched reply, late reply, OK.
-; Input : bad_gap, f_malformed, f_crc, f_timeout, f_exception,
-;         f_unmatched, f_late
+; CLASSIFY_ERROR - gives the frame exactly one class, highest priority first.
+; Input : bad_gap, f_malformed, f_crc, f_timeout, f_exception, f_unmatched, f_late
 ; Output: AL = classification code (CLS_...)
-; Changes: AL (only)
+; Changes: AL
 ;============================================================================
 CLASSIFY_ERROR PROC
+        ; order: timing error, malformed, CRC error, timeout, exception,
+        ;        unmatched reply, late reply, OK - the first flag set wins
         MOV AL, CLS_TIMING
         CMP bad_gap, 1
         JE CE_RET
@@ -1000,12 +997,11 @@ CE_RET:
 CLASSIFY_ERROR ENDP
 
 ;============================================================================
-; UPDATE_COUNT - adds 1 to the counter of this classification and to the
-;   total, then prints the frame's line, e.g. "Frame 3 (S): CRC error".
-; Input : BL = classification code, BH = direction (0 M, 1 S),
-;         CX = frame number
+; UPDATE_COUNT - adds 1 to this class's counter and the total, then prints
+;                the frame's line, e.g. "Frame 3 (S): CRC error".
+; Input : BL = class code, BH = direction (0 M, 1 S), CX = frame number
 ; Output: counts[], total_frames updated; one line printed
-; Changes: nothing (all registers saved)
+; Changes: nothing
 ;============================================================================
 UPDATE_COUNT PROC
         PUSH AX

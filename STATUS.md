@@ -11,15 +11,25 @@ pushed to GitHub; the remote `origin` is set up but not used.
   for byte, with `tools/reference.py`. They are identical.
 - **The CRC16 self-test passes.** `01 03 00 00 00 0A` gives CRC bytes C5 CD.
   INIT runs this check every time the program starts and prints PASS or FAIL.
-- **Random differential test: 0 mismatches.** `tools/fuzz_compare.py` ran
-  2000 rounds of 8 random traces (16,000 traces) through the asm in emu2 and
-  through the Python model. The traces cover every classification, bad gaps,
-  direction changes inside frames, frames over 256 bytes, and gaps of 0,
-  175/176, 1745/1746 and 65535.
-- **The checks catch real bugs.** I made 4 deliberate one-line bugs in the asm
-  (gap limit 6→5, exception flag never set, late limit off by one, 7→8 gap
-  limit). The fuzz run caught every one, and run_tests.sh failed on a broken
-  CRC polynomial.
+- **Random differential test: 0 mismatches.** On the final committed code,
+  `tools/fuzz_compare.py 2000 21` ran 2000 rounds of 8 random traces (16,000
+  traces) through the asm in emu2 and through the Python model. The traces
+  cover:
+  - every classification,
+  - bad gaps and direction changes inside frames,
+  - frames of 255, exactly 256 and more than 256 bytes,
+  - gaps of 0, 175/176, 1745/1746 and 65535.
+- **The checks catch real bugs.** I made 5 deliberate one-line bugs in the
+  asm. The fuzz run caught all 5:
+  - gap limit 6→5,
+  - gap limit 7→8,
+  - exception flag never set,
+  - late limit off by one,
+  - length limit 256→255.
+
+  The last one was missed at first, because the generator never built a
+  valid frame of exactly 256 bytes. That case was added, and it is caught
+  now. run_tests.sh also failed, as it should, on a broken CRC polynomial.
 - **Menu checked in emu2:** single tests (`3`, `4`, `7`), an invalid key
   (`x` just shows the menu again), and `Q`.
 - **Not tested at all:** EMU8086 itself (I have no Windows GUI here), real
@@ -52,8 +62,9 @@ pushed to GitHub; the remote `origin` is set up but not used.
    timing error, the wrong address or a timeout. This keeps T2, T3 and T6 at
    one fault each. It follows that a timing-error *master* frame also times
    out a pending request.
-3. **A late slave reply (> 1745 ticks).** The reply frame is classed
-   "timeout" (rule 5), and the request it answers is printed as OK (see 2).
+3. **A slave reply that starts more than 1745 ticks after the request.**
+   The reply frame is classed "timeout" (rule 5), and the request it answers
+   is printed as OK (see 2).
 4. **Which frames can be pending.** Only master frames classed OK. A master
    frame that is malformed or has a CRC error is printed at once and never
    becomes pending.
@@ -107,13 +118,13 @@ pushed to GitHub; the remote `origin` is set up but not used.
     picked by PRINT_NTH. This avoids tables of `DW OFFSET label`, which some
     assemblers handle differently.
 17. **Three small helpers** besides the 11 procedures: PRINT_STR, PRINT_NUM
-    and PRINT_NTH. They have short comments, not the full header.
-18. **Comment headers.** A few of the 11 procedure headers (FRAME_PARSER,
-    MATCH_REPLY) are longer than 5 lines, because the rules they implement
-    need the space.
-19. **Register use.** All procedures save the registers they change, except
+    and PRINT_NTH. They have short comments, not the full header. Each of
+    the 11 procedures has a 3–5 line header. The detailed rules (the gap
+    table, the length table, the priority order) are in comments next to
+    the code that implements them.
+18. **Register use.** All procedures save the registers they change, except
     their documented outputs (and the flags).
-20. **Line endings.** The .asm file is written with CRLF line endings in the
+19. **Line endings.** The .asm file is written with CRLF line endings in the
     working tree (checked with `file`). `.gitattributes` keeps them CRLF.
 
 ## Things that may differ in EMU8086 (untested there)

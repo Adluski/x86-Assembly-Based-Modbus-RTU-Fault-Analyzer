@@ -33,8 +33,9 @@ def rand_frame(rng):
         body = [addr, rng.choice([1, 4, 16, 0x90])] + [rng.randrange(256) for _ in range(rng.randrange(0, 6))]
     elif kind == 5:                       # very short
         return [rng.randrange(256) for _ in range(rng.randrange(1, 4))]
-    elif kind == 6:                       # very long 03 reply (> 256 bytes total)
-        body = [addr, 3, 250] + [rng.randrange(256) for _ in range(rng.choice([250, 260]))]
+    elif kind == 6:                       # long 03 reply: 255, exactly 256, or 266 bytes
+        bc, n = rng.choice([(250, 250), (251, 251), (251, 251), (251, 261)])
+        body = [addr, 3, bc] + [rng.randrange(256) for _ in range(n)]
     elif kind == 7:                       # bad byte count
         n = rng.randrange(1, 5)
         body = [addr, 3, 2 * n + rng.choice([-1, 1, 2])] + [0] * (2 * n)

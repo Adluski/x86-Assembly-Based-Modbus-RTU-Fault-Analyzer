@@ -297,6 +297,7 @@ def splice(path):
     end = data.index("; ---- end of generated block ----")
     end = data.index("\n", end) + 1
     data = data[:start] + asm_block() + data[end:]
+    data = data.replace("\r\n", "\n").replace("\n", "\r\n")   # CRLF for EMU8086
     open(path, "wb").write(data.encode("ascii"))
 
 

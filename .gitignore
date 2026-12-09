@@ -1,0 +1,19 @@
+# assembler / linker outputs
+*.com
+*.exe
+*.obj
+*.o
+*.lst
+*.map
+*.bin
+*.symbol
+*.debug
+*.binf
+*.err
+# test run outputs
+tests/out/
+# tool build dirs (if ever built inside the repo)
+build/
+JWasm/
+emu2/
+__pycache__/

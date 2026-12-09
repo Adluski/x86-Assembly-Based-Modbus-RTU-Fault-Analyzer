@@ -77,11 +77,3 @@ lines and the totals for each test.
 
 Both scripts expect JWasm and emu2 built in `~/tools` (or set `JWASM=` and
 `EMU2=`).
-
-## Team
-
-- [Name 1, USN]
-- [Name 2, USN]
-- [Name 3, USN]
-
-Guide: [Faculty name]

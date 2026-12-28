@@ -32,8 +32,8 @@ The program:
 All assembly code is in [src/modbus.asm](src/modbus.asm). It uses **11 procedures**
 (`INIT`, `READ_EVENT`, `FRAME_PARSER`, `CHECK_LENGTH`, `CHECK_TIMING`, `CRC16`,
 `DECODE_FUNC`, `MATCH_REPLY`, `CLASSIFY_ERROR`, `UPDATE_COUNT`, `PRINT_REPORT`)
-and **4 small print helpers** (`PRINT_STR`, `PRINT_NUM`, `PRINT_NTH`,
-`PRINT_COLOR`).
+and **6 small print helpers** (`PRINT_STR`, `PRINT_NUM`, `PRINT_NTH`,
+`PRINT_COLOR`, `PRINT_HEX`, `PRINT_BYTES`).
 
 ## Project layout
 
@@ -88,7 +88,7 @@ installing DOSBox, JWasm, or EMU8086:
 At startup, the program runs a built-in CRC-16 self-test on `01 03 00 00 00 0A`
 (expects `C5 CD`, prints `PASS` or `FAIL`) and shows the menu:
 
-- `1`–`8`: run a single test (`T1`–`T8`)
+- `1`–`8`: run a single test (`T1`–`T8`) and show each frame's bytes, the expected and received CRC, and the gap
 - `A`: run all 8 tests in sequence (~126 lines total)
 - `F`: load and analyze an external `TRACE.BIN` file from the same folder (DOS `INT 21h` file I/O)
 - `C`: turn colours on or off (off at startup): OK in green, exception and late reply in yellow, all other faults in red
@@ -112,6 +112,9 @@ At startup, the program runs a built-in CRC-16 self-test on `01 03 00 00 00 0A`
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\run_tests.ps1
 ```
+
+**Easiest way:** double-click `Run 8086 Program.bat`. It opens the program in a large
+DOSBox window (settings in `tools/dosbox.conf`). `Alt + Enter` makes it full screen.
 
 **Interactive run in DOSBox (to use the menu + factory data in `TRACE.BIN` yourself):**
 

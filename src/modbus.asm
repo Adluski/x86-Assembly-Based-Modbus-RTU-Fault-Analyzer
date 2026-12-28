@@ -78,6 +78,8 @@ total_frames    DW 0
 test_no         DB 1            ; test being run (1..8)
 run_count       DB 1            ; how many tests are still to run
 color_on        DB 0            ; 1 = print the class names in colour (key C)
+show_bytes      DB 0            ; 1 = print each frame's bytes and CRC (keys 1-8)
+calc_crc        DW 0            ; CRC we computed for the current frame
 
 frame_buf       DB 256 DUP(0)   ; the frame being built
 file_buf        DB 4096 DUP(0)  ; external TRACE.BIN buffer (max 1023 records)
@@ -89,7 +91,8 @@ file_buf        DB 4096 DUP(0)  ; external TRACE.BIN buffer (max 1023 records)
 msg_title       DB 'Modbus RTU Fault Analyzer (8086)', 13, 10, '$'
 msg_crc_ok      DB 'CRC16 self-test (01 03 00 00 00 0A -> C5 CD): PASS', 13, 10, '$'
 msg_crc_bad     DB 'CRC16 self-test (01 03 00 00 00 0A -> C5 CD): FAIL', 13, 10, '$'
-msg_menu        DB 13, 10, 'Menu: 1-8 = T1-T8, A = all, F = load TRACE.BIN, C = colour, Q = quit'
+msg_menu        DB 13, 10, 'Menu: 1=OK  2=CRC error  3=Timing error  4=Timeout  5=Exception  6=Unmatched'
+                DB 13, 10, '      7=Malformed  8=Late reply  A=All tests  F=Factory data  C=Colour  Q=Quit'
                 DB 13, 10, 'Choice: $'
 msg_crlf        DB 13, 10, '$'
 msg_bye         DB 'Bye.', 13, 10, '$'
@@ -104,6 +107,12 @@ trace_fname     DB 'TRACE.BIN', 0
 msg_frame       DB 'Frame $'
 msg_master      DB ' (M): $'
 msg_slave       DB ' (S): $'
+msg_bytes_m     DB 'M: $'
+msg_bytes_s     DB 'S: $'
+msg_crc_exp     DB ' CRC expected $'
+msg_crc_got     DB ' got $'
+msg_gap         DB '  gap $'
+msg_pause       DB '  pause inside $'
 msg_totals      DB '--- Totals ---', 13, 10, '$'
 msg_total       DB 'Total frames    : $'
 
@@ -545,6 +554,7 @@ MENU_LOOP:
         SUB AL, '0'                     ; '1'..'8' -> 1..8
         MOV test_no, AL
         MOV run_count, 1
+        MOV show_bytes, 1               ; one test fits on the screen with its bytes
         JMP START_TEST
 
 GO_QUIT:
@@ -582,6 +592,7 @@ LOAD_FILE:
         MOV BYTE PTR [DI], 0FFh         ; guarantee end-of-trace marker
         MOV trace_ptr, OFFSET file_buf
         MOV run_count, 1
+        MOV show_bytes, 0
         MOV DX, OFFSET msg_head_file
         CALL PRINT_STR
         JMP RESET_STATE
@@ -593,6 +604,7 @@ LF_ERR:
 RUN_ALL:
         MOV test_no, 1
         MOV run_count, 8
+        MOV show_bytes, 0
 
 START_TEST:
         ; find the trace of test number test_no: skip (test_no - 1) traces
@@ -670,11 +682,16 @@ CHECK_FRAME:
         MOV CX, frame_len
         SUB CX, 2                       ; CRC covers all but the last 2 bytes
         CALL CRC16                      ; AX = computed CRC
+        MOV calc_crc, AX
         MOV DI, OFFSET frame_buf
         ADD DI, frame_len
         CMP AX, [DI-2]                  ; received CRC, low byte first
-        JE CRC_DONE
+        JE CRC_SHOW
         MOV f_crc, 1
+CRC_SHOW:
+        CMP show_bytes, 0
+        JE CRC_DONE
+        CALL PRINT_BYTES                ; the bytes, expected CRC and received CRC
 CRC_DONE:
         CALL DECODE_FUNC                ; f_malformed (bad length), f_exception
         CALL MATCH_REPLY                ; f_unmatched, resolves pending request
@@ -1241,6 +1258,89 @@ PC_RET:
         POP AX
         RET
 PRINT_COLOR ENDP
+
+; PRINT_HEX - prints AL as two hex digits. Keeps all registers.
+PRINT_HEX PROC
+        PUSH AX
+        PUSH CX
+        PUSH DX
+        MOV CH, AL                      ; keep the byte
+        MOV CL, 4
+        SHR AL, CL                      ; high digit first
+        MOV CL, 2                       ; two digits
+PH_DIGIT:
+        MOV DL, AL
+        ADD DL, '0'
+        CMP DL, '9'
+        JBE PH_OUT
+        ADD DL, 7                       ; 'A'..'F' come 7 places after '9'
+PH_OUT:
+        MOV AH, 02h
+        INT 21h
+        MOV AL, CH
+        AND AL, 0Fh                     ; then the low digit
+        DEC CL
+        JNZ PH_DIGIT
+        POP DX
+        POP CX
+        POP AX
+        RET
+PRINT_HEX ENDP
+
+; PRINT_BYTES - prints the current frame's bytes, the CRC we computed, the
+;   CRC in the frame, and the gap, e.g.
+;   "S: 01 83 02 C0 F1  CRC expected C0F1 got C0F1  gap 30".
+;   CRC bytes are shown in the order they are sent. Keeps all registers.
+PRINT_BYTES PROC
+        PUSH AX
+        PUSH CX
+        PUSH DX
+        PUSH SI
+        MOV DX, OFFSET msg_bytes_m
+        CMP frame_dir, 0
+        JE PB_DIR
+        MOV DX, OFFSET msg_bytes_s
+PB_DIR:
+        CALL PRINT_STR
+        MOV SI, OFFSET frame_buf
+        MOV CX, frame_len
+PB_LOOP:
+        MOV AL, [SI]
+        INC SI
+        CALL PRINT_HEX
+        MOV DL, ' '
+        MOV AH, 02h
+        INT 21h
+        LOOP PB_LOOP
+        MOV DX, OFFSET msg_crc_exp
+        CALL PRINT_STR
+        MOV AX, calc_crc                ; low byte is sent first
+        CALL PRINT_HEX
+        MOV AL, AH
+        CALL PRINT_HEX
+        MOV DX, OFFSET msg_crc_got
+        CALL PRINT_STR
+        MOV AL, [SI-2]                  ; the last two bytes of the frame
+        CALL PRINT_HEX
+        MOV AL, [SI-1]
+        CALL PRINT_HEX
+        MOV DX, OFFSET msg_gap
+        MOV AX, first_gap
+        CMP bad_gap, 0
+        JE PB_GAP
+        MOV DX, OFFSET msg_pause        ; the pause that cut the frame
+        MOV AX, ev_gap
+PB_GAP:
+        CALL PRINT_STR
+        CALL PRINT_NUM
+        MOV DX, OFFSET msg_crlf
+        CALL PRINT_STR
+        POP SI
+        POP DX
+        POP CX
+        POP AX
+        RET
+PRINT_BYTES ENDP
 
 ; PRINT_NUM - prints AX as an unsigned decimal number (0..65535).
 ;   Divides by 10 repeatedly, pushes the digits, then pops them in order.

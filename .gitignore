@@ -17,3 +17,6 @@ build/
 JWasm/
 emu2/
 __pycache__/
+# DOSBox logs from "Run 8086 Program.bat"
+/stdout.txt
+/stderr.txt

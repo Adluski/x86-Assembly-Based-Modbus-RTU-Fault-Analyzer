@@ -24,8 +24,8 @@ if ($AsmOut -notmatch "0 warnings, 0 errors" -or -not (Test-Path "$OutDir\modbus
 $ExeSize = (Get-Item "$OutDir\modbus.exe").Length
 Write-Host "Assembled: $ExeSize bytes (0 warnings, 0 errors)"
 
-# 2. Run in DOSBox with keys A (run all) then Q (quit)
-[System.IO.File]::WriteAllText("$OutDir\keys.txt", "AQ")
+# 2. Run in DOSBox: each test alone with its bytes (1-8), all tests (A), quit (Q)
+[System.IO.File]::WriteAllText("$OutDir\keys.txt", "12345678AQ")
 $ArgStr = "-noconsole -c `"mount c .`" -c `"c:`" -c `"modbus.exe < keys.txt > actual.raw`" -c `"exit`""
 $Proc = Start-Process -FilePath $DosBox -WorkingDirectory $OutDir -ArgumentList $ArgStr -Wait -PassThru
 if ($Proc.ExitCode -ne 0 -or -not (Test-Path "$OutDir\ACTUAL.RAW")) {
@@ -35,12 +35,12 @@ if ($Proc.ExitCode -ne 0 -or -not (Test-Path "$OutDir\ACTUAL.RAW")) {
 
 # 3. Compare output with tools/reference.py (strip non-echoed keys on Choice lines under < redirection)
 $CheckPy = @"
-import difflib, subprocess, sys
+import difflib, re, subprocess, sys
 
-exp_raw = subprocess.check_output(['python', 'tools/reference.py', 'expected', 'AQ']).decode('ascii')
+exp_raw = subprocess.check_output(['python', 'tools/reference.py', 'expected', '12345678AQ']).decode('ascii')
 act_raw = open('tests/out/ACTUAL.RAW', 'rb').read().decode('ascii')
 
-exp_lines = [l.replace('Choice: A', 'Choice: ').replace('Choice: Q', 'Choice: ')
+exp_lines = [re.sub('^Choice: .', 'Choice: ', l)
              for l in exp_raw.replace('\r\n', '\n').splitlines()]
 act_lines = act_raw.replace('\r\n', '\n').splitlines()
 

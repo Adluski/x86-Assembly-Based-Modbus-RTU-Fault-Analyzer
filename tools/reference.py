@@ -110,7 +110,12 @@ def expected_len(direction, buf):
     return None
 
 
-def analyze(trace):
+def frame_line(no, direction, cls):
+    return "Frame %d (%s): %s" % (no, "M" if direction == MASTER else "S",
+                                  CLASS_TEXT[cls])
+
+
+def analyze(trace, log=None):
     """Returns (list of (frame_no, direction, class), counts)."""
     lines = []
     counts = [0] * 8
@@ -120,15 +125,24 @@ def analyze(trace):
     def report(no, direction, cls):
         counts[cls] += 1
         lines.append((no, direction, cls))
+        if log is not None:
+            log.append(frame_line(no, direction, cls))
 
-    def close(buf, direction, first_gap, bad_gap):
+    def close(buf, direction, first_gap, bad_gap, gap=0):
         nonlocal pending, frame_no
         frame_no += 1
         n = len(buf)
         malformed = n < 4 or n > 256
         crc_bad = False
         if not malformed:
-            crc_bad = crc16(buf[:-2]) != (buf[-2] | (buf[-1] << 8))
+            crc = crc16(buf[:-2])
+            crc_bad = crc != (buf[-2] | (buf[-1] << 8))
+            if log is not None:             # PRINT_BYTES (keys 1-8)
+                log.append("%s: %s  CRC expected %02X%02X got %02X%02X  %s" % (
+                    "M" if direction == MASTER else "S",
+                    " ".join("%02X" % b for b in buf), crc & 0xFF, crc >> 8,
+                    buf[-2], buf[-1],
+                    "pause inside %d" % gap if bad_gap else "gap %d" % first_gap))
             if expected_len(direction, buf) != n:
                 malformed = True
         timeout = late = False
@@ -175,7 +189,7 @@ def analyze(trace):
         elif gap <= 3:
             buf.append(b)
         elif gap <= 6:
-            close(buf, direction, first_gap, True)
+            close(buf, direction, first_gap, True, gap)
             buf, ignoring = [], True
         else:
             close(buf, direction, first_gap, False)
@@ -190,17 +204,19 @@ def analyze(trace):
 # ---- output ----------------------------------------------------------------
 BANNER = ("Modbus RTU Fault Analyzer (8086)\r\n"
           "CRC16 self-test (01 03 00 00 00 0A -> C5 CD): PASS\r\n")
-MENU = ("\r\nMenu: 1-8 = T1-T8, A = all, F = load TRACE.BIN, C = colour, Q = quit\r\n"
+MENU = ("\r\nMenu: 1=OK  2=CRC error  3=Timing error  4=Timeout  5=Exception  6=Unmatched\r\n"
+        "      7=Malformed  8=Late reply  A=All tests  F=Factory data  C=Colour  Q=Quit\r\n"
         "Choice: ")
 
 
-def test_output(idx):
+def test_output(idx, show_bytes=False):
     name, title, trace = TESTS[idx]
     out = "\r\n=== %s: %s ===\r\n" % (name, title)
-    lines, counts = analyze(trace)
-    for no, d, cls in lines:
-        out += "Frame %d (%s): %s\r\n" % (no, "M" if d == MASTER else "S",
-                                         CLASS_TEXT[cls])
+    log = []
+    lines, counts = analyze(trace, log)
+    if not show_bytes:
+        log = [frame_line(*line) for line in lines]
+    out += "".join(line + "\r\n" for line in log)
     out += "--- Totals ---\r\n"
     for i in range(8):
         out += "%s%d\r\n" % (TOTAL_TEXT[i], counts[i])
@@ -214,7 +230,7 @@ def screen_for_keys(keys):
     for k in keys:
         out += MENU + k + "\r\n"
         if k in "12345678":
-            out += test_output(int(k) - 1)
+            out += test_output(int(k) - 1, show_bytes=True)
         elif k in "aA":
             for i in range(8):
                 out += test_output(i)

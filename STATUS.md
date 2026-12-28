@@ -131,8 +131,8 @@ Last updated 2026-12-22.
     total labels, test titles) are `$`-terminated strings back to back,
     picked by PRINT_NTH. This avoids tables of `DW OFFSET label`, which some
     assemblers handle differently.
-17. **Four small helpers** besides the 11 procedures: PRINT_STR, PRINT_NUM,
-    PRINT_NTH and PRINT_COLOR. They have short comments, not the full header. Each of
+17. **Six small helpers** besides the 11 procedures: PRINT_STR, PRINT_NUM,
+    PRINT_NTH, PRINT_COLOR, PRINT_HEX and PRINT_BYTES. They have short comments, not the full header. Each of
     the 11 procedures has a 3–5 line header. The detailed rules (the gap
     table, the length table, the priority order) are in comments next to
     the code that implements them.
